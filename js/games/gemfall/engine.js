@@ -15,9 +15,10 @@ const SCORE_GEM = 15;
 const SCORE_KILL = 25;
 const SCORE_TIME_BONUS = 10;
 
-// Erst ab dem 2. Fall (Fallhöhe >= 2 Kacheln) tödlich – kurzes Untergraben ist überlebbar.
+// Erst ab dem 3. Fall (Fallhöhe >= 3 Kacheln in einem durchgehenden Fall) tödlich.
+// Untergraben/Tunnelziehen (1–2 Kacheln) blockiert am Spieler und ist nie tödlich.
 // Steht der Spieler unter einem ruhenden Objekt, schüttelt es erst WARN_TICKS lang (Vorwarnung).
-const KILL_FALL_CHAIN = 2;
+const KILL_FALL_CHAIN = 3;
 const WARN_TICKS = 4; // 4 Physik-Ticks à 100 ms = 400 ms Vorwarnung
 
 const DIRS = [
@@ -31,14 +32,14 @@ export const GEMFALL_INFO = {
   title: "Gemfall",
   description: "Grabe dich durch die Höhle, sammle genug Diamanten und erreiche den Ausgang – ohne von Felsen erschlagen zu werden.",
   controls: ["←↑↓→ / WASD", "Esc = Pause"],
-  hint: "Sammle die nötigen Diamanten, dann öffnet sich der Ausgang (E). Feinde sind tödlich – Felsen erst ab dem 2. Fall!",
+  hint: "Sammle die nötigen Diamanten, dann öffnet sich der Ausgang (E). Feinde sind tödlich – Felsen erst ab 3 Kacheln Fallhöhe!",
   instructions: `
     <p><strong>Ziel:</strong> Sammle genügend Diamanten (<strong>*</strong>), damit sich der Ausgang (<strong>E</strong>) öffnet, und erreiche ihn vor Ablauf des Timers.</p>
     <ul>
       <li><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> oder <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> – graben &amp; laufen</li>
       <li><kbd>Esc</kbd> / <kbd>P</kbd> – Pause</li>
       <li>Felsen (<strong>O</strong>) und Diamanten fallen nach unten und rollen von runden Objekten ab</li>
-      <li>Fallende Objekte töten erst <strong>ab dem 2. Fall</strong> – ein kurzer Ruck (1 Kachel) ist überlebbar</li>
+      <li>Von unten berührtst du Felsen (<strong>O</strong>): nichts passiert – erst ein Fall aus <strong>mindestens 3 Kacheln Höhe</strong> ist tödlich</li>
       <li>Stehst du unter einem Fels, <strong>schüttelt er zuerst kurz</strong> (Vorwarnung) – weiche rechtzeitig aus!</li>
       <li><strong>F</strong> = Firefly: explodiert bei Kontakt und zerstört die Umgebung</li>
       <li><strong>B</strong> = Butterfly: seine Explosion verwandelt Felsen in Diamanten</li>
@@ -201,6 +202,8 @@ class GemfallGame {
         if (below === " ") {
           if (this._playerAt(x, y + 1)) {
             if (chain + 1 >= KILL_FALL_CHAIN) return this._killPlayer();
+            // Blockiert am Spieler: Fallkette zurücksetzen, damit Weitergraben nicht aufsummiert
+            this.fallChain[y][x] = 0;
             this.warn[y][x] = 0;
             continue; // kurzer Fall auf den Spieler: blockiert, nicht tödlich
           }
