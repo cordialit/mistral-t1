@@ -219,5 +219,78 @@ function run(state, rounds) { for (let i = 0; i < rounds; i++) step(state); }
   check("T10 Ausgang öffnet sich bei Erreichen der Quote", s.exitOpen === true && s.collected === 2);
 }
 
+// T11: Schnappen gräbt Erde frei bzw. nimmt einen Diamanten, ohne dass der Spieler sich bewegt
+{
+  const s = mini([
+    "SSSSSS",
+    "S.P* S",
+    "SSSSSS",
+  ]);
+  s.snap = true;
+  s.inputDir = 3; step(s);
+  check("T11 Schnappen: Erde links geräumt, Spieler bleibt", s.grid[1][1].t === T.LEER && s.px === 2);
+  s.inputDir = 1; step(s);
+  check("T11 Schnappen: Diamant rechts eingesammelt, Spieler bleibt", s.collected === 1 && s.grid[1][3].t === T.LEER && s.px === 2);
+}
+
+// T12: Neben einen Gegner treten ist tödlich – egal aus welcher Richtung (keine Scan-Reihenfolge-Effekte)
+{
+  const results = [];
+  for (const [map, dir] of [
+    [["SSSSSSS", "S..P..S", "S.....S", "S..F..S", "S.....S", "SSSSSSS"], 2],  // von oben
+    [["SSSSSSS", "S.....S", "S..F..S", "S.....S", "S..P..S", "SSSSSSS"], 0],  // von unten
+    [["SSSSSSS", "S.....S", "SP.F..S", "S.....S", "SSSSSSS"], 1],            // von links
+    [["SSSSSSS", "S.....S", "S.F.P.S", "S.....S", "SSSSSSS"], 3],            // von rechts
+  ]) {
+    const s = mini(map);
+    s.inputDir = dir;
+    step(s);
+    results.push(s.phase === "dead");
+  }
+  check("T12 Kontakt tötet aus allen vier Richtungen gleich", results.every(Boolean));
+}
+
+// T13: Befreien per Schnappen aus Abstand 2, dann weglaufen – überlebt aus allen vier Richtungen;
+// der Gegner geistert danach frei herum
+{
+  const cases = [
+    [["SSSSSSSSS", "S       S", "S  ...  S", "S  .F.  S", "S  ...  S", "S       S", "S       S", "SSSSSSSSS"], { snap: 2, away: [3, 3, 3] }],
+    [["SSSSSSSSS", "S       S", "S       S", "S  ...  S", "S  .F.  S", "S  ...  S", "S       S", "SSSSSSSSS"], { snap: 0, away: [2, 3, 3] }],
+    [["SSSSSSSSS", "S       S", "S ...   S", "S .F.   S", "S ...   S", "S       S", "SSSSSSSSS"], { snap: 1, away: [2, 2] }],
+    [["SSSSSSSSS", "S       S", "S   ... S", "S   .F. S", "S   ... S", "S       S", "SSSSSSSSS"], { snap: 3, away: [1, 2, 2] }],
+  ];
+  const placements = [[4, 1], [4, 6], [1, 3], [7, 3]];
+  const results = [];
+  cases.forEach(([map, plan], i) => {
+    const s = mini(map);
+    const [px, py] = placements[i];
+    s.grid[py][px] = { t: T.SPIELER }; s.px = px; s.py = py;
+    const fStart = find(s, T.FIREFLY);
+    s.snap = true; s.inputDir = plan.snap; step(s);   // Käfigwand freischnappen
+    s.snap = false;
+    let alive = s.phase === "play";
+    for (const d of plan.away) { s.inputDir = d; step(s); alive = alive && s.phase === "play"; }
+    s.inputDir = null;
+    const f = find(s, T.FIREFLY);
+    results.push({ alive, escaped: f !== null && (f.x !== fStart.x || f.y !== fStart.y) });
+  });
+  check("T13 Befreien per Schnappen überlebt aus allen vier Richtungen", results.every(r => r.alive));
+  check("T13 befreiter Gegner verlässt den Käfig", results.some(r => r.escaped));
+}
+
+// T14: Gegner rückt nicht in derselben Runde in die vom Spieler verlassene Zelle nach
+{
+  const s = mini([
+    "SSSSSSS",
+    "S     S",
+    "S F P S",
+    "S     S",
+    "SSSSSSS",
+  ]);
+  s.grid[2][2].dir = 1; // Firefly blickt nach rechts, Richtung Spieler
+  s.inputDir = 1; step(s);
+  check("T14 Spieler entkommt einem nachrückenden Gegner", s.phase === "play");
+}
+
 console.log(`\n${passed} bestanden, ${failed} fehlgeschlagen`);
 process.exit(failed ? 1 : 0);

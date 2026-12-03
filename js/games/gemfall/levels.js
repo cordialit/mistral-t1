@@ -9,7 +9,7 @@
 //   O  Felsen (stehend/fallend)
 //   *  Diamant (stehend/fallend, sammelbar)
 //   P  Spieler-Start
-//   X  Ausgang (öffnet sich bei enough Diamanten)
+//   X  Ausgang (öffnet sich bei genügend Diamanten)
 //   F  Firefly (Links-Hand-Regel, explodiert zu LEER)
 //   B  Butterfly (Rechts-Hand-Regel, explodiert zu 9 Diamanten)
 
@@ -48,7 +48,7 @@ export const LEVELS = [
   {
     name: "Fallende Decke",
     zeit: 240,
-    benoetigt: 12,
+    benoetigt: 10,
     wert: 10,
     bonuswert: 15,
     map: [
@@ -79,7 +79,7 @@ export const LEVELS = [
   {
     name: "Rollende Felsen",
     zeit: 220,
-    benoetigt: 12,
+    benoetigt: 10,
     wert: 10,
     bonuswert: 15,
     map: [
@@ -110,7 +110,7 @@ export const LEVELS = [
   {
     name: "Feuerkäfige",
     zeit: 220,
-    benoetigt: 12,
+    benoetigt: 10,
     wert: 10,
     bonuswert: 15,
     map: [
@@ -141,7 +141,7 @@ export const LEVELS = [
   {
     name: "Sprengmeister",
     zeit: 200,
-    benoetigt: 12,
+    benoetigt: 10,
     wert: 10,
     bonuswert: 15,
     map: [
@@ -203,7 +203,7 @@ export const LEVELS = [
   {
     name: "Schieberei",
     zeit: 200,
-    benoetigt: 6,
+    benoetigt: 5,
     wert: 20,
     bonuswert: 30,
     map: [
@@ -234,7 +234,7 @@ export const LEVELS = [
   {
     name: "Die große Höhle",
     zeit: 180,
-    benoetigt: 14,
+    benoetigt: 12,
     wert: 10,
     bonuswert: 20,
     map: [

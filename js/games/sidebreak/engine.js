@@ -39,7 +39,7 @@ export const SIDEBREAK_INFO = {
   title: "SideBreak",
   description: "Breakout mit Dreh: Der Schläger steht seitlich, der Ball rast quer durch den Raum. Zerschmettere alle Ziegel – mit Power-Ups!",
   controls: ["↑/↓ oder W/S", "Leertaste = Ball starten / Laser", "Esc = Pause"],
-  hint: "Triff den Ball mit dem Schläger – der Winkel hängt vom Trefferpunkt ab. Fang fallende Power-Ups ein!",
+  hint: "Triff den Ball mit dem Schläger – der Winkel hängt vom Trefferpunkt ab. Fang die heranfliegenden Power-Ups mit dem Schläger ein!",
   instructions: `
     <p><strong>Ziel:</strong> Zerstöre alle Ziegel des Levels, um in den nächsten zu gelangen. 5 Level, 3 Leben.</p>
     <ul>
@@ -212,10 +212,10 @@ class SidebreakGame {
       }
     }
 
-    // Power-Ups fallen lassen und einsammeln
+    // Power-Ups treiben nach links zum Schläger und werden dort eingesammelt
     for (const p of [...this.powerups]) {
-      p.y += POWERUP_SPEED * dt;
-      if (p.y > H + 30) { this.powerups = this.powerups.filter((x) => x !== p); continue; }
+      p.x -= POWERUP_SPEED * dt;
+      if (p.x < -POWERUP_SIZE) { this.powerups = this.powerups.filter((x) => x !== p); continue; }
       if (p.x + POWERUP_SIZE / 2 > PADDLE_X && p.x - POWERUP_SIZE / 2 < PADDLE_X + PADDLE_W &&
           p.y + POWERUP_SIZE / 2 > this.paddle.y && p.y - POWERUP_SIZE / 2 < this.paddle.y + this.paddle.h) {
         this._applyPowerup(p.type);
