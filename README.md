@@ -42,7 +42,7 @@ Ausgeliefert über **GitHub Pages**.
 │   │   ├── sound.js      (Web Audio API, generierte Chiptune-Effekte)
 │   │   └── input.js      (Tastatur + Touch)
 │   └── games/
-│       ├── gemfall/      (engine.js, levels.js – 8 ASCII-Levels)
+│       ├── gemfall/      (engine.js = reiner rundenbasierter Sim-Kern, game.js, renderer.js, levels.js, test.mjs)
 │       ├── sidebreak/    (engine.js, levels.js – 5 Brick-Layouts)
 │       └── pixelrunner/  (engine.js, levels.js – 3 ASCII-Levels)
 └── README.md

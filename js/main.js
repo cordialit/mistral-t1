@@ -6,7 +6,7 @@ import { Input } from "./shared/input.js";
 import { sound } from "./shared/sound.js";
 import { getScores, qualifies, addScore } from "./shared/highscore.js";
 
-import { createGemfall, GEMFALL_INFO } from "./games/gemfall/engine.js";
+import { createGemfall, GEMFALL_INFO } from "./games/gemfall/game.js";
 import { createSidebreak, SIDEBREAK_INFO } from "./games/sidebreak/engine.js";
 import { createPixelRunner, PIXELRUNNER_INFO } from "./games/pixelrunner/engine.js";
 
