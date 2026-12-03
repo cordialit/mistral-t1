@@ -15,6 +15,9 @@ const SCORE_GEM = 15;
 const SCORE_KILL = 25;
 const SCORE_TIME_BONUS = 10;
 
+// Erst ab dem 2. Fall (Fallhöhe >= 2 Kacheln) tödlich – kurzes Untergraben ist überlebbar
+const KILL_FALL_CHAIN = 2;
+
 const DIRS = [
   { x: 0, y: -1, name: "up" },
   { x: 0, y: 1, name: "down" },
@@ -26,13 +29,14 @@ export const GEMFALL_INFO = {
   title: "Gemfall",
   description: "Grabe dich durch die Höhle, sammle genug Diamanten und erreiche den Ausgang – ohne von Felsen erschlagen zu werden.",
   controls: ["←↑↓→ / WASD", "Esc = Pause"],
-  hint: "Sammle die nötigen Diamanten, dann öffnet sich der Ausgang (E). Fallende Felsen und Feinde sind tödlich!",
+  hint: "Sammle die nötigen Diamanten, dann öffnet sich der Ausgang (E). Feinde sind tödlich – Felsen erst ab dem 2. Fall!",
   instructions: `
     <p><strong>Ziel:</strong> Sammle genügend Diamanten (<strong>*</strong>), damit sich der Ausgang (<strong>E</strong>) öffnet, und erreiche ihn vor Ablauf des Timers.</p>
     <ul>
       <li><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> oder <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> – graben &amp; laufen</li>
       <li><kbd>Esc</kbd> / <kbd>P</kbd> – Pause</li>
       <li>Felsen (<strong>O</strong>) und Diamanten fallen nach unten und rollen von runden Objekten ab</li>
+      <li>Fallende Objekte töten erst <strong>ab dem 2. Fall</strong> – ein kurzer Ruck (1 Kachel) ist überlebbar</li>
       <li><strong>F</strong> = Firefly: explodiert bei Kontakt und zerstört die Umgebung</li>
       <li><strong>B</strong> = Butterfly: seine Explosion verwandelt Felsen in Diamanten</li>
     </ul>
@@ -69,6 +73,7 @@ class GemfallGame {
     this.levelIndex = index;
     const def = LEVELS[index];
     this.grid = def.map.map((row) => row.split(""));
+    this.fallChain = Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
     this.timeLeft = def.time;
     this.quota = def.quota;
     this.collected = 0;
@@ -78,6 +83,7 @@ class GemfallGame {
     this._moveTimer = 0;
     this._physTimer = 0;
     this._enemyTimer = 0;
+    this._frame = 0;
     for (let y = 0; y < ROWS; y++) {
       for (let x = 0; x < COLS; x++) {
         const c = this.grid[y][x];
@@ -102,6 +108,7 @@ class GemfallGame {
 
   update(dt) {
     if (!this.running) return;
+    this._frame++;
     const dtMs = dt * 1000;
     this.timeLeft -= dt;
     if (this.timeLeft <= 0) {
@@ -179,28 +186,45 @@ class GemfallGame {
   }
 
   _physicsStep() {
-    // Von unten nach oben, damit Objekte nicht zweimal pro Tick springen
+    // Von unten nach oben, damit Objekte nicht zweimal pro Tick springen.
+    // fallChain[y][x] = bisherige Fallhöhe des Objekts in dieser Kette.
     for (let y = ROWS - 2; y >= 0; y--) {
       for (let x = 0; x < COLS; x++) {
         const c = this.grid[y][x];
         if (c !== "O" && c !== "*") continue;
+        const chain = this.fallChain[y][x];
         const below = this._cell(x, y + 1);
         if (below === " ") {
-          if (this._playerAt(x, y + 1)) return this._killPlayer();
+          if (this._playerAt(x, y + 1)) {
+            if (chain + 1 >= KILL_FALL_CHAIN) return this._killPlayer();
+            continue; // kurzer Fall auf den Spieler: blockiert, nicht tödlich
+          }
           const enemy = this._enemyAt(x, y + 1);
           if (enemy) this._killEnemy(enemy);
           this._set(x, y, " "); this._set(x, y + 1, c);
+          this.fallChain[y][x] = 0;
+          this.fallChain[y + 1][x] = chain + 1;
         } else if (below === "O" || below === "*") {
+          let moved = false;
           for (const side of [-1, 1]) {
             const sx = x + side;
             if (this._cell(sx, y) === " " && this._cell(sx, y + 1) === " ") {
-              if (this._playerAt(sx, y + 1)) return this._killPlayer();
+              if (this._playerAt(sx, y + 1)) {
+                if (chain + 1 >= KILL_FALL_CHAIN) return this._killPlayer();
+                continue; // kurzer Roll auf den Spieler: nicht tödlich
+              }
               const enemy = this._enemyAt(sx, y + 1);
               if (enemy) this._killEnemy(enemy);
               this._set(x, y, " "); this._set(sx, y + 1, c);
+              this.fallChain[y][x] = 0;
+              this.fallChain[y + 1][sx] = chain + 1;
+              moved = true;
               break;
             }
           }
+          if (!moved) this.fallChain[y][x] = 0;
+        } else {
+          this.fallChain[y][x] = 0; // liegt auf festem Boden
         }
       }
     }
@@ -302,7 +326,11 @@ class GemfallGame {
 
   _drawTile(x, y, c) {
     const { ctx } = this;
-    const px = x * TILE, py = y * TILE;
+    // Fallende Objekte schütteln leicht – Warnung vor dem tödlichen Fall
+    const jitter = (c === "O" || c === "*") && this.fallChain[y][x] > 0
+      ? ((this._frame % 2) * 4 - 2)
+      : 0;
+    const px = x * TILE + jitter, py = y * TILE;
     switch (c) {
       case "#":
         ctx.fillStyle = "#3d3d8f"; ctx.fillRect(px, py, TILE, TILE);
