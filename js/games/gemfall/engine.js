@@ -1,475 +1,292 @@
-// Gemfall – Boulder-Dash-Klon (eigenständiger Klon, Originalname wird nicht verwendet).
-// Tile-basiertes Grabe-und-Sammel-Spiel mit Felsphysik.
+// Gemfall – reiner Simulationskern (Boulder-Dash-Klon).
+// Diskrete, rundenbasierte Grid-Simulation: KEIN DOM-Zugriff, keine Delta-Zeit in der Logik.
+// Eine Runde = 150 ms. step(state) führt genau eine Runde aus. Headless testbar (siehe test.mjs).
 
-import { LEVELS } from "./levels.js";
+export const ROUND_MS = 150;
 
-const TILE = 24;
-const COLS = 40;
-const ROWS = 22;
-
-const MOVE_MS = 120;     // Spieler-Schrittweite
-const PHYS_MS = 100;     // Physik-Tick (Fallen/Rollen)
-const ENEMY_MS = 150;    // Feind-Schrittweite
-
-const SCORE_GEM = 15;
-const SCORE_KILL = 25;
-const SCORE_TIME_BONUS = 10;
-
-// Erst ab dem 3. Fall (Fallhöhe >= 3 Kacheln in einem durchgehenden Fall) tödlich.
-// Untergraben/Tunnelziehen (1–2 Kacheln) blockiert am Spieler und ist nie tödlich.
-// Steht der Spieler unter einem ruhenden Objekt, schüttelt es erst WARN_TICKS lang (Vorwarnung).
-const KILL_FALL_CHAIN = 3;
-const WARN_TICKS = 4; // 4 Physik-Ticks à 100 ms = 400 ms Vorwarnung
-
-const DIRS = [
-  { x: 0, y: -1, name: "up" },
-  { x: 0, y: 1, name: "down" },
-  { x: -1, y: 0, name: "left" },
-  { x: 1, y: 0, name: "right" },
-];
-
-export const GEMFALL_INFO = {
-  title: "Gemfall",
-  description: "Grabe dich durch die Höhle, sammle genug Diamanten und erreiche den Ausgang – ohne von Felsen erschlagen zu werden.",
-  controls: ["←↑↓→ / WASD", "Esc = Pause"],
-  hint: "Sammle die nötigen Diamanten, dann öffnet sich der Ausgang (E). Feinde sind tödlich – Felsen erst ab 3 Kacheln Fallhöhe!",
-  instructions: `
-    <p><strong>Ziel:</strong> Sammle genügend Diamanten (<strong>*</strong>), damit sich der Ausgang (<strong>E</strong>) öffnet, und erreiche ihn vor Ablauf des Timers.</p>
-    <ul>
-      <li><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> oder <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> – graben &amp; laufen</li>
-      <li><kbd>Esc</kbd> / <kbd>P</kbd> – Pause</li>
-      <li>Felsen (<strong>O</strong>) und Diamanten fallen nach unten und rollen von runden Objekten ab</li>
-      <li>Von unten berührtst du Felsen (<strong>O</strong>): nichts passiert – erst ein Fall aus <strong>mindestens 3 Kacheln Höhe</strong> ist tödlich</li>
-      <li>Stehst du unter einem Fels, <strong>schüttelt er zuerst kurz</strong> (Vorwarnung) – weiche rechtzeitig aus!</li>
-      <li><strong>F</strong> = Firefly: explodiert bei Kontakt und zerstört die Umgebung</li>
-      <li><strong>B</strong> = Butterfly: seine Explosion verwandelt Felsen in Diamanten</li>
-    </ul>
-    <p>3 Leben. Timer abgelaufen oder alle Leben verloren = Game Over.</p>`,
-  canvasWidth: COLS * TILE,
-  canvasHeight: ROWS * TILE,
-  hudExtraLabel: "Zeit",
-  drawPreview,
+// Zell-Typen
+export const T = {
+  LEER: 0, ERDE: 1, FELSEN: 2, DIAMANT: 3, ZIEGEL: 4, STAHL: 5,
+  AUSGANG: 6, SPIELER: 7, FIREFLY: 8, BUTTERFLY: 9, EXPLOSION: 10,
 };
 
-export function createGemfall(canvas, ctx, services) {
-  return new GemfallGame(canvas, ctx, services);
+export const ROCK_STEHEND = 0;
+export const ROCK_FALLEND = 1;
+
+// Richtungen: 0 oben, 1 rechts, 2 unten, 3 links
+export const DIRS = [
+  { x: 0, y: -1 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 },
+];
+
+// Seedbarer PRNG (mulberry32) für deterministische Tests
+export function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
-class GemfallGame {
-  constructor(canvas, ctx, services) {
-    this.canvas = canvas;
-    this.ctx = ctx;
-    this.services = services;
-    this.levelIndex = 0;
-    this.score = 0;
-    this.lives = 3;
-    this.running = false;
-    this._moveTimer = 0;
-    this._physTimer = 0;
-    this._enemyTimer = 0;
-    this._loadLevel(0);
-  }
+const cell = (t, extra = {}) => ({ t, ...extra });
+export const isLeer = (c) => c.t === T.LEER;
 
-  start() { this.running = true; this._pushHud(); }
-  stop() { this.running = false; }
+// RUND (davon kann abgerollt werden): Ziegelwand, stehender Felsen, stehender Diamant
+export function isRund(c) {
+  return c.t === T.ZIEGEL ||
+    ((c.t === T.FELSEN || c.t === T.DIAMANT) && c.rock === ROCK_STEHEND);
+}
+// EXPLOSIV bei Aufprall eines fallenden Objekts: Spieler, Firefly, Butterfly
+export function isExplosiv(c) {
+  return c.t === T.SPIELER || c.t === T.FIREFLY || c.t === T.BUTTERFLY;
+}
 
-  _loadLevel(index) {
-    this.levelIndex = index;
-    const def = LEVELS[index];
-    this.grid = def.map.map((row) => row.split(""));
-    this.fallChain = Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
-    this.warn = Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
-    this.timeLeft = def.time;
-    this.quota = def.quota;
-    this.collected = 0;
-    this.exitOpen = false;
-    this.enemies = [];
-    this.explosions = [];
-    this._moveTimer = 0;
-    this._physTimer = 0;
-    this._enemyTimer = 0;
-    this._frame = 0;
-    for (let y = 0; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) {
-        const c = this.grid[y][x];
-        if (c === "P") { this.player = { x, y, alive: true }; this.grid[y][x] = " "; }
-        if (c === "F" || c === "B") {
-          this.enemies.push({ x, y, type: c, dir: Math.floor(Math.random() * 4) });
-          this.grid[y][x] = " ";
-        }
+/**
+ * Erzeugt den Simulations-State aus einer Level-Definition.
+ * level: { map: string[], zeit, benoetigt, wert, bonuswert }
+ * opts:  { seed, score, lives, levelIndex }
+ */
+export function createState(level, opts = {}) {
+  const rows = level.map.length;
+  const cols = level.map[0].length;
+  const grid = [];
+  let px = -1, py = -1, exit = null;
+  for (let y = 0; y < rows; y++) {
+    const row = [];
+    for (let x = 0; x < cols; x++) {
+      const ch = level.map[y][x];
+      switch (ch) {
+        case " ": row.push(cell(T.LEER)); break;
+        case ".": row.push(cell(T.ERDE)); break;
+        case "O": row.push(cell(T.FELSEN, { rock: ROCK_STEHEND })); break;
+        case "*": row.push(cell(T.DIAMANT, { rock: ROCK_STEHEND })); break;
+        case "#": row.push(cell(T.ZIEGEL)); break;
+        case "S": row.push(cell(T.STAHL)); break;
+        case "X": row.push(cell(T.AUSGANG)); exit = { x, y }; break;
+        case "P": row.push(cell(T.SPIELER)); px = x; py = y; break;
+        case "F": row.push(cell(T.FIREFLY, { dir: 3 })); break;   // startet nach links
+        case "B": row.push(cell(T.BUTTERFLY, { dir: 2 })); break; // startet nach unten
+        default: row.push(cell(T.LEER)); break;
       }
     }
-    this._pushHud();
+    grid.push(row);
   }
+  return {
+    cols, rows, grid, px, py, exit,
+    collected: 0,
+    benoetigt: level.benoetigt,
+    wert: level.wert ?? 10,
+    bonuswert: level.bonuswert ?? 15,
+    timeLeft: (level.zeit ?? 200) * 1000,
+    exitOpen: false,
+    flash: 0,               // weißer Blitz beim Öffnen des Ausgangs (in Runden)
+    score: opts.score ?? 0,
+    levelIndex: opts.levelIndex ?? 0,
+    phase: "play",          // play | dead | clear
+    deadReason: null,       // explosion | time
+    round: 0,
+    rng: mulberry32(opts.seed ?? 1),
+    inputDir: null,         // 0-3, wird vor jedem step vom Controller gesetzt
+    events: [],             // Sound-/Steuer-Events dieser Runde
+    handled: null,          // Delay-States: in dieser Runde bereits gehandelt
+    lastWarnSec: null,
+  };
+}
 
-  _pushHud() {
-    this.services.setHud({
-      score: this.score,
-      level: this.levelIndex + 1,
-      lives: this.lives,
-      extra: Math.ceil(this.timeLeft),
-    });
-  }
+/** Führt genau eine Simulationsrunde aus (Scan: oben→unten, links→rechts). */
+export function step(state) {
+  state.round++;
+  state.handled = Array.from({ length: state.rows }, () => new Array(state.cols).fill(false));
+  const g = state.grid;
+  const at = (x, y) => (x < 0 || y < 0 || x >= state.cols || y >= state.rows)
+    ? cell(T.STAHL)
+    : g[y][x];
 
-  update(dt) {
-    if (!this.running) return;
-    this._frame++;
-    const dtMs = dt * 1000;
-    this.timeLeft -= dt;
-    if (this.timeLeft <= 0) {
-      this.timeLeft = 0;
-      this._loseLife("Die Zeit ist abgelaufen!");
-      return;
-    }
-
-    this._moveTimer -= dtMs;
-    if (this._moveTimer <= 0) {
-      const dir = this._inputDir();
-      if (dir) { this._movePlayer(dir); this._moveTimer = MOVE_MS; }
-    }
-
-    this._physTimer -= dtMs;
-    while (this._physTimer <= 0) {
-      this._physicsStep();
-      this._physTimer += PHYS_MS;
-    }
-
-    this._enemyTimer -= dtMs;
-    while (this._enemyTimer <= 0) {
-      this._enemyStep();
-      this._enemyTimer += ENEMY_MS;
-    }
-
-    // Explosionen abklingen lassen
-    this.explosions = this.explosions.filter((e) => (e.ttl -= dtMs) > 0);
-    this._pushHud();
-  }
-
-  _inputDir() {
-    const inp = this.services.input;
-    for (const d of DIRS) if (inp.isDown(d.name)) return d;
-    return null;
-  }
-
-  _cell(x, y) {
-    if (x < 0 || y < 0 || x >= COLS || y >= ROWS) return "#";
-    return this.grid[y][x];
-  }
-  _set(x, y, c) { if (x >= 0 && y >= 0 && x < COLS && y < ROWS) this.grid[y][x] = c; }
-
-  _playerAt(x, y) { return this.player.alive && this.player.x === x && this.player.y === y; }
-  _enemyAt(x, y) { return this.enemies.find((e) => e.x === x && e.y === y); }
-
-  _movePlayer(dir) {
-    if (!this.player.alive) return;
-    const nx = this.player.x + dir.x;
-    const ny = this.player.y + dir.y;
-    const c = this._cell(nx, ny);
-    if (c === ".") {
-      this._set(nx, ny, " ");
-      this.player.x = nx; this.player.y = ny;
-      this.services.sound.play("dig");
-    } else if (c === " ") {
-      this.player.x = nx; this.player.y = ny;
-    } else if (c === "*") {
-      this._set(nx, ny, " ");
-      this.player.x = nx; this.player.y = ny;
-      this.collected++;
-      this.score += SCORE_GEM;
-      this.services.sound.play("gem");
-      if (this.collected >= this.quota && !this.exitOpen) {
-        this.exitOpen = true;
-        this.services.sound.play("levelup");
-      }
-    } else if (c === "E") {
-      if (this.exitOpen) { this._levelComplete(); return; }
-    } else if (c === "F" || c === "B") {
-      // Direkter Kontakt mit Feind im Zielcellensinn (kann hier nicht vorkommen, Feinde laufen frei)
-    }
-    const enemy = this._enemyAt(this.player.x, this.player.y);
-    if (enemy) this._explode(enemy.type, this.player.x, this.player.y);
-  }
-
-  _physicsStep() {
-    // Von unten nach oben, damit Objekte nicht zweimal pro Tick springen.
-    // fallChain[y][x] = bisherige Fallhöhe des Objekts in dieser Kette.
-    for (let y = ROWS - 2; y >= 0; y--) {
-      for (let x = 0; x < COLS; x++) {
-        const c = this.grid[y][x];
-        if (c !== "O" && c !== "*") continue;
-        const chain = this.fallChain[y][x];
-        const below = this._cell(x, y + 1);
-        if (below === " ") {
-          if (this._playerAt(x, y + 1)) {
-            if (chain + 1 >= KILL_FALL_CHAIN) return this._killPlayer();
-            // Blockiert am Spieler: Fallkette zurücksetzen, damit Weitergraben nicht aufsummiert
-            this.fallChain[y][x] = 0;
-            this.warn[y][x] = 0;
-            continue; // kurzer Fall auf den Spieler: blockiert, nicht tödlich
-          }
-          // Vorwarnung: Spieler weiter unten in der Fallrichtung -> erst schütteln
-          if (chain === 0 && this._playerBelowInColumn(x, y + 1)) {
-            this.warn[y][x]++;
-            if (this.warn[y][x] < WARN_TICKS) continue;
-          }
-          this.warn[y][x] = 0;
-          const enemy = this._enemyAt(x, y + 1);
-          if (enemy) this._killEnemy(enemy);
-          this._set(x, y, " "); this._set(x, y + 1, c);
-          this.fallChain[y][x] = 0;
-          this.fallChain[y + 1][x] = chain + 1;
-        } else if (below === "O" || below === "*") {
-          let moved = false;
-          for (const side of [-1, 1]) {
-            const sx = x + side;
-            if (this._cell(sx, y) === " " && this._cell(sx, y + 1) === " ") {
-              if (this._playerAt(sx, y + 1)) {
-                if (chain + 1 >= KILL_FALL_CHAIN) return this._killPlayer();
-                continue; // kurzer Roll auf den Spieler: nicht tödlich
-              }
-              const enemy = this._enemyAt(sx, y + 1);
-              if (enemy) this._killEnemy(enemy);
-              this._set(x, y, " "); this._set(sx, y + 1, c);
-              this.fallChain[y][x] = 0;
-              this.fallChain[y + 1][sx] = chain + 1;
-              moved = true;
-              break;
-            }
-          }
-          if (!moved) { this.fallChain[y][x] = 0; this.warn[y][x] = 0; }
-        } else {
-          this.fallChain[y][x] = 0; // liegt auf festem Boden
-          this.warn[y][x] = 0;
-        }
-      }
+  for (let y = 0; y < state.rows; y++) {
+    for (let x = 0; x < state.cols; x++) {
+      if (state.handled[y][x]) continue;
+      const c = g[y][x];
+      if (c.t === T.FELSEN || c.t === T.DIAMANT) rockStep(state, x, y, c, at);
+      else if (c.t === T.SPIELER) playerStep(state, x, y, c, at);
+      else if (c.t === T.FIREFLY || c.t === T.BUTTERFLY) enemyStep(state, x, y, c, at);
+      else if (c.t === T.EXPLOSION) explosionStep(state, x, y, c);
     }
   }
 
-  // Prüft, ob der Spieler in der Spalte x unterhalb von y steht (in der Fallrichtung)
-  _playerBelowInColumn(x, fromY) {
-    for (let ty = fromY; ty < ROWS; ty++) {
-      if (this._playerAt(x, ty)) return true;
+  // Zeit läuft in Runden-Schritten herunter
+  state.timeLeft -= ROUND_MS;
+  const sec = Math.ceil(state.timeLeft / 1000);
+  if (state.timeLeft <= 0) {
+    state.timeLeft = 0;
+    if (state.phase === "play") {
+      state.phase = "dead";
+      state.deadReason = "time";
+      state.events.push({ type: "timeUp" });
     }
+  } else if (sec < 10 && sec !== state.lastWarnSec) {
+    state.lastWarnSec = sec;
+    state.events.push({ type: "warn" });
+  }
+  if (state.flash > 0) state.flash--;
+}
+
+// ---------- Felsen & Diamanten (identische Regeln, Teil 3) ----------
+
+function rockStep(state, x, y, c, at) {
+  const g = state.grid;
+  const below = at(x, y + 1);
+
+  const moveTo = (nx, ny, fallend) => {
+    c.rock = fallend ? ROCK_FALLEND : ROCK_STEHEND;
+    g[ny][nx] = c;
+    g[y][x] = cell(T.LEER);
+    state.handled[ny][nx] = true; // Zielzelle: in dieser Runde bereits gehandelt
+  };
+
+  // 3.4 Rollen (gilt für stehende UND fallende Objekte); links hat Vorrang
+  const tryRoll = () => {
+    if (at(x - 1, y).t === T.LEER && at(x - 1, y + 1).t === T.LEER) { moveTo(x - 1, y + 1, true); return true; }
+    if (at(x + 1, y).t === T.LEER && at(x + 1, y + 1).t === T.LEER) { moveTo(x + 1, y + 1, true); return true; }
     return false;
-  }
+  };
 
-  _enemyStep() {
-    for (const e of [...this.enemies]) {
-      const options = [];
-      for (let i = 0; i < 4; i++) {
-        const d = DIRS[i];
-        const nx = e.x + d.x, ny = e.y + d.y;
-        const c = this._cell(nx, ny);
-        if (c === " " || this._playerAt(nx, ny)) {
-          // Wand folgen: Zellen mit mehr soliden Nachbarn bevorzugen
-          let solid = 0;
-          for (const dd of DIRS) if (["#", "H", "O", "*"].includes(this._cell(nx + dd.x, ny + dd.y))) solid++;
-          options.push({ i, nx, ny, solid, reverse: (i + 2) % 4 === e.dir });
-        }
-      }
-      if (!options.length) continue;
-      const forward = options.filter((o) => !o.reverse);
-      const pool = forward.length ? forward : options;
-      pool.sort((a, b) => b.solid - a.solid);
-      const pick = pool[0];
-      e.dir = pick.i;
-      e.x = pick.nx; e.y = pick.ny;
-      if (this._playerAt(e.x, e.y)) this._explode(e.type, e.x, e.y);
-    }
-  }
-
-  _killEnemy(enemy) {
-    this.enemies = this.enemies.filter((e) => e !== enemy);
-    this.score += SCORE_KILL;
-  }
-
-  _explode(type, x, y) {
-    this.services.sound.play("explode");
-    this.explosions.push({ x, y, ttl: 400 });
-    const R = 2; // Chebyshev-Radius
-    for (let dy = -R; dy <= R; dy++) {
-      for (let dx = -R; dx <= R; dx++) {
-        const nx = x + dx, ny = y + dy;
-        const c = this._cell(nx, ny);
-        if (c === "#") continue;
-        if (type === "B" && c === "O") { this._set(nx, ny, "*"); continue; }
-        if (c === "." || c === "H" || c === "O" || c === "*") this._set(nx, ny, " ");
-      }
-    }
-    // Feinde in der Nähe mitreißen
-    for (const e of [...this.enemies]) {
-      if (Math.max(Math.abs(e.x - x), Math.abs(e.y - y)) <= R) {
-        this.enemies = this.enemies.filter((en) => en !== e);
-        this.score += SCORE_KILL;
-      }
-    }
-    this._killPlayer();
-  }
-
-  _killPlayer() {
-    if (!this.player.alive) return;
-    this.player.alive = false;
-    this.services.sound.play("die");
-    this._loseLife("Zerquetscht oder explodiert!");
-  }
-
-  _loseLife(reason) {
-    this.lives--;
-    if (this.lives <= 0) {
-      this.services.onGameEnd({ win: false, score: this.score, reason });
+  if (c.rock === ROCK_FALLEND) {
+    if (below.t === T.LEER) { moveTo(x, y + 1, true); return; }               // 3.2
+    if (isExplosiv(below)) {                                                    // 3.3a
+      g[y][x] = cell(T.LEER); // der Felsen wird in der Explosion vernichtet
+      explode(state, x, y + 1, below.t);
       return;
     }
-    this._loadLevel(this.levelIndex);
-  }
-
-  _levelComplete() {
-    this.score += Math.ceil(this.timeLeft) * SCORE_TIME_BONUS;
-    this.services.sound.play("levelup");
-    if (this.levelIndex + 1 >= LEVELS.length) {
-      this.services.onGameEnd({ win: true, score: this.score, reason: "Alle 8 Level geschafft!" });
-    } else {
-      this._loadLevel(this.levelIndex + 1);
+    if (isRund(below)) {                                                        // 3.3b → 3.4
+      if (tryRoll()) return;
+      state.events.push({ type: "hit" });
+      c.rock = ROCK_STEHEND;                                                     // 3.3c
+      return;
     }
+    state.events.push({ type: "hit" });                                         // 3.3c: prallt ab wie auf Erde
+    c.rock = ROCK_STEHEND;
+    return;
   }
 
-  // ---------- Rendering ----------
+  // STEHEND
+  if (below.t === T.LEER) { state.events.push({ type: "fall" }); moveTo(x, y + 1, true); return; } // 3.1
+  if (isRund(below)) { tryRoll(); } // 3.4 (stehend rollt ohne Sound)
+  // sonst: bleibt stehen (auch wenn SPIELER darunter – von unten berühren = nichts, Teil 3.5/4)
+}
 
-  render() {
-    const { ctx } = this;
-    ctx.fillStyle = "#0d0d26";
-    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    for (let y = 0; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) this._drawTile(x, y, this.grid[y][x]);
+// ---------- Spieler (Teil 4) ----------
+
+function playerStep(state, x, y, c, at) {
+  const dir = state.inputDir;
+  if (dir === null || dir === undefined) return;
+  const d = DIRS[dir];
+  const nx = x + d.x, ny = y + d.y;
+  const target = at(nx, ny);
+  const g = state.grid;
+
+  const move = () => {
+    g[ny][nx] = c;
+    g[y][x] = cell(T.LEER);
+    state.px = nx; state.py = ny;
+    state.handled[ny][nx] = true;
+  };
+
+  if (target.t === T.LEER) { move(); return; }                                  // 4.2 LEER
+  if (target.t === T.ERDE) { state.events.push({ type: "dig" }); move(); return; } // 4.2 ERDE graben
+  if (target.t === T.DIAMANT) {                                                 // 4.2 Diamant (stehend ODER fallend, 3.6)
+    state.collected++;
+    state.score += state.collected <= state.benoetigt ? state.wert : state.bonuswert;
+    state.events.push({ type: "gem" });
+    if (!state.exitOpen && state.collected >= state.benoetigt) {                // 7.2 Ausgang öffnet sich
+      state.exitOpen = true;
+      state.flash = 8;
+      state.events.push({ type: "exitOpen" });
     }
-    for (const e of this.enemies) this._drawEnemy(e);
-    if (this.player.alive) this._drawPlayer();
-    for (const ex of this.explosions) this._drawExplosion(ex);
-    if (this.exitOpen) this._drawExitGlow();
+    move();
+    return;
   }
-
-  _drawTile(x, y, c) {
-    const { ctx } = this;
-    // Fallende Objekte schütteln leicht – Warnung vor dem tödlichen Fall
-    const jitter = (c === "O" || c === "*") && (this.fallChain[y][x] > 0 || this.warn[y][x] > 0)
-      ? ((this._frame % 2) * 4 - 2)
-      : 0;
-    const px = x * TILE + jitter, py = y * TILE;
-    switch (c) {
-      case "#":
-        ctx.fillStyle = "#3d3d8f"; ctx.fillRect(px, py, TILE, TILE);
-        ctx.fillStyle = "#5a5ab8"; ctx.fillRect(px + 2, py + 2, TILE - 4, TILE - 4);
-        break;
-      case "H":
-        ctx.fillStyle = "#8a5a3a"; ctx.fillRect(px, py, TILE, TILE);
-        ctx.fillStyle = "#b07a4e"; ctx.fillRect(px + 3, py + 3, TILE - 6, TILE / 2 - 3);
-        ctx.fillRect(px + 3, py + TILE / 2 + 2, TILE - 6, TILE / 2 - 5);
-        break;
-      case ".":
-        ctx.fillStyle = "#5a3d26"; ctx.fillRect(px, py, TILE, TILE);
-        ctx.fillStyle = "#6e4c30";
-        ctx.fillRect(px + 4, py + 4, 4, 4); ctx.fillRect(px + 14, py + 10, 4, 4);
-        ctx.fillRect(px + 8, py + 17, 4, 4);
-        break;
-      case "O":
-        ctx.fillStyle = "#8d8da8"; ctx.fillRect(px + 2, py + 2, TILE - 4, TILE - 4);
-        ctx.fillStyle = "#b9b9d4"; ctx.fillRect(px + 5, py + 5, 7, 7);
-        ctx.fillStyle = "#5f5f7d"; ctx.fillRect(px + 13, py + 13, 6, 6);
-        break;
-      case "*":
-        ctx.fillStyle = "#4fd8ff";
-        ctx.beginPath();
-        ctx.moveTo(px + TILE / 2, py + 2);
-        ctx.lineTo(px + TILE - 4, py + TILE / 2);
-        ctx.lineTo(px + TILE / 2, py + TILE - 2);
-        ctx.lineTo(px + 4, py + TILE / 2);
-        ctx.closePath(); ctx.fill();
-        ctx.fillStyle = "#bff3ff"; ctx.fillRect(px + TILE / 2 - 2, py + 6, 4, 4);
-        break;
-      case "E":
-        ctx.fillStyle = this.exitOpen ? "#1f7a3a" : "#7a1f2e";
-        ctx.fillRect(px + 2, py + 2, TILE - 4, TILE - 4);
-        ctx.fillStyle = "#fff";
-        ctx.font = "14px monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillText("E", px + TILE / 2, py + TILE / 2 + 1);
-        break;
-      default:
-        break;
+  if (target.t === T.AUSGANG) {                                                 // 4.2 Ausgang
+    if (state.exitOpen) {
+      state.score += Math.max(0, Math.ceil(state.timeLeft / 1000));             // 7.2 Restzeit-Bonus
+      state.phase = "clear";
+      state.events.push({ type: "clear" });
     }
+    return; // geschlossener Ausgang blockiert
   }
-
-  _drawPlayer() {
-    const { ctx } = this;
-    const px = this.player.x * TILE, py = this.player.y * TILE;
-    ctx.fillStyle = "#ffd75a"; ctx.fillRect(px + 3, py + 3, TILE - 6, TILE - 6);
-    ctx.fillStyle = "#14143a";
-    ctx.fillRect(px + 7, py + 8, 3, 3); ctx.fillRect(px + 14, py + 8, 3, 3);
-    ctx.fillRect(px + 8, py + 15, 8, 2);
-  }
-
-  _drawEnemy(e) {
-    const { ctx } = this;
-    const px = e.x * TILE, py = e.y * TILE;
-    const color = e.type === "F" ? "#ff6b81" : "#9d7bff";
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(px + TILE / 2, py + TILE / 2, TILE / 2 - 3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(px + 6, py + 8, 4, 4); ctx.fillRect(px + 14, py + 8, 4, 4);
-    ctx.fillStyle = "#14143a";
-    ctx.fillRect(px + 7, py + 9, 2, 2); ctx.fillRect(px + 15, py + 9, 2, 2);
-  }
-
-  _drawExplosion(ex) {
-    const { ctx } = this;
-    const alpha = Math.max(0.2, ex.ttl / 400);
-    ctx.fillStyle = `rgba(255, 180, 60, ${alpha})`;
-    const px = ex.x * TILE - TILE, py = ex.y * TILE - TILE;
-    ctx.fillRect(px, py, TILE * 5, TILE * 5);
-  }
-
-  _drawExitGlow() {
-    const { ctx } = this;
-    for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
-      if (this.grid[y][x] === "E") {
-        ctx.fillStyle = "rgba(107, 255, 158, 0.25)";
-        ctx.fillRect(x * TILE - 4, y * TILE - 4, TILE + 8, TILE + 8);
+  if (target.t === T.FELSEN && target.rock === ROCK_STEHEND && d.y === 0) {     // 4.2 Schieben (nur horizontal)
+    const bx = x + 2 * d.x;
+    if (at(bx, y).t === T.LEER) {
+      if (Math.floor(state.rng() * 8) === 0) {                                  // 1/8-Chance pro Runde
+        state.events.push({ type: "push" });
+        g[y][bx] = target;
+        state.handled[y][bx] = true; // versetzter Felsen diese Runde nicht erneut bewegen
+        move(); // Spieler rückt nach
       }
     }
+    return;
+  }
+  // Wände, Firefly, Butterfly, Explosion, fallender Felsen: keine Bewegung
+}
+
+// ---------- Firefly & Butterfly (Teil 5) ----------
+
+function enemyStep(state, x, y, c, at) {
+  // 5.1: Spieler in einer Nachbarzelle -> an Ort und Stelle explodieren (noch in derselben Runde)
+  for (const d of DIRS) {
+    if (at(x + d.x, y + d.y).t === T.SPIELER) {
+      explode(state, x, y, c.t);
+      return;
+    }
+  }
+  const isFly = c.t === T.FIREFLY;
+  const sideDir = isFly ? (c.dir + 3) % 4 : (c.dir + 1) % 4; // Firefly: links, Butterfly: rechts
+  const side = DIRS[sideDir];
+  const ahead = DIRS[c.dir];
+  const g = state.grid;
+  const moveEnemy = (nx, ny) => {
+    g[ny][nx] = c;
+    g[y][x] = cell(T.LEER);
+    state.handled[ny][nx] = true;
+  };
+  if (at(x + side.x, y + side.y).t === T.LEER) { c.dir = sideDir; moveEnemy(x + side.x, y + side.y); } // 5.2/5.3: seitlich abbiegen
+  else if (at(x + ahead.x, y + ahead.y).t === T.LEER) { moveEnemy(x + ahead.x, y + ahead.y); }         // geradeaus
+  else { c.dir = isFly ? (c.dir + 1) % 4 : (c.dir + 3) % 4; }                                          // 90° drehen, 1 Runde Pause
+}
+
+// ---------- Explosionen (Teil 6) ----------
+
+function explode(state, cx, cy, victimType) {
+  // 5.4/6.2: Firefly (und Spieler) explodieren zu LEER, Butterfly zu DIAMANTEN
+  const etype = victimType === T.BUTTERFLY ? "diamant" : "leer";
+  state.events.push({ type: "explosion" });
+  let playerDied = false;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const nx = cx + dx, ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= state.cols || ny >= state.rows) continue;
+      const c = state.grid[ny][nx];
+      if (c.t === T.STAHL || c.t === T.AUSGANG) continue; // 6.2: nur Stahlwand & Ausgang unzerstörbar
+      if (c.t === T.SPIELER) { playerDied = true; state.px = -1; state.py = -1; }
+      // 6.6: Zellen oberhalb/links der Mitte bekommen direkt Stufe 1,
+      // damit am Rundenende alle Stufe 1 haben (scanrichtungs-bedingt)
+      const stage = (dy < 0 || (dy === 0 && dx < 0)) ? 1 : 0;
+      state.grid[ny][nx] = cell(T.EXPLOSION, { stage, etype });
+    }
+  }
+  if (playerDied) { // 6.3: Kettenexplosionen gibt es nicht, der Spieler stirbt hier direkt
+    state.phase = "dead";
+    state.deadReason = "explosion";
+    state.events.push({ type: "playerDied" });
   }
 }
 
-// Statische Miniaturvorschau für die Menü-Karte
-function drawPreview(canvas) {
-  const ctx = canvas.getContext("2d");
-  ctx.imageSmoothingEnabled = false;
-  ctx.fillStyle = "#0d0d26";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const t = 12;
-  const rows = [
-    "########################################",
-    "#......O..................O............#",
-    "#..P...OO.................OO...........#",
-    "#......................................#",
-    "#....*...........OO..............*.....#",
-    "#................OO....................#",
-    "#..........*..............F.......*....#",
-    "#......................................#",
-    "#..........O..................O........#",
-    "#..............................E.......#",
-    "########################################",
-  ];
-  for (let y = 0; y < rows.length; y++) {
-    for (let x = 0; x < rows[y].length; x++) {
-      const c = rows[y][x];
-      const px = x * t, py = 40 + y * t;
-      if (c === "#") { ctx.fillStyle = "#3d3d8f"; ctx.fillRect(px, py, t, t); }
-      else if (c === ".") { ctx.fillStyle = "#5a3d26"; ctx.fillRect(px, py, t, t); }
-      else if (c === "O") { ctx.fillStyle = "#8d8da8"; ctx.fillRect(px + 1, py + 1, t - 2, t - 2); }
-      else if (c === "*") { ctx.fillStyle = "#4fd8ff"; ctx.fillRect(px + 3, py + 2, t - 6, t - 4); }
-      else if (c === "P") { ctx.fillStyle = "#ffd75a"; ctx.fillRect(px + 1, py + 1, t - 2, t - 2); }
-      else if (c === "E") { ctx.fillStyle = "#1f7a3a"; ctx.fillRect(px + 1, py + 1, t - 2, t - 2); }
-      else if (c === "F") { ctx.fillStyle = "#ff6b81"; ctx.fillRect(px + 2, py + 2, t - 4, t - 4); }
-    }
+function explosionStep(state, x, y, c) {
+  // 6.4: Stufe steigt pro Runde um 1; nach Stufe 4 Endzustand (LEER oder stehender DIAMANT)
+  if (c.stage >= 4) {
+    if (c.etype === "diamant") state.grid[y][x] = cell(T.DIAMANT, { rock: ROCK_STEHEND });
+    else state.grid[y][x] = cell(T.LEER);
+  } else {
+    c.stage++;
   }
 }
