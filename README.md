@@ -8,7 +8,7 @@ Ausgeliefert über **GitHub Pages**.
 
 | Spiel | Genre | Inhalt |
 |---|---|---|
-| **Gemfall** | Boulder-Dash-Klon (eigenständig) | 8 handgebaute Level, Felsphysik, Fireflies & Butterflies, Timer, 3 Leben |
+| **Gemfall** | Boulder-Dash-Klon (eigenständig) | 8 handgebaute Level, Felsphysik, Fireflies & Butterflies, Schnappen, Timer, 3 Leben |
 | **SideBreak** | Krakout-Klon | Schläger seitlich, Ball horizontal; 5 Level, Power-Ups (Laser, Multiball, …), 3 Leben |
 | **Pixel Runner** | Jump'n'Run | Sidescroller mit scrollender Kamera, Stomp-Gegner, Münzen, Stacheln, bewegliche Plattformen; 3 Level |
 
@@ -18,6 +18,7 @@ Ausgeliefert über **GitHub Pages**.
 |---|---|
 | Bewegen / Graben / Laufen | Pfeiltasten oder `WASD` |
 | Springen / Ball starten / Laser | `Leertaste` |
+| Gemfall: Schnappen (Feld freigraben, ohne sich zu bewegen) | `Leertaste` + Richtung |
 | Pause | `Esc` oder `P` |
 | Mobile | On-Screen-Buttons (werden auf Touch-Geräten eingeblendet) |
 

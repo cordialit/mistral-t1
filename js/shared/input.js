@@ -73,7 +73,7 @@ export class Input {
       btn.addEventListener("touchcancel", release, { passive: false });
       btn.addEventListener("mousedown", press);
       btn.addEventListener("mouseup", release);
-      btn.addEventListener("mouseleave", () => btn.classList.contains("pressed") && release(e));
+      btn.addEventListener("mouseleave", (e) => { if (btn.classList.contains("pressed")) release(e); });
     });
     // Touch-Geräte zeigen die Steuerung, Desktop nicht
     if (window.matchMedia("(pointer: coarse)").matches || "ontouchstart" in window) {

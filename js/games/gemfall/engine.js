@@ -88,8 +88,10 @@ export function createState(level, opts = {}) {
     round: 0,
     rng: mulberry32(opts.seed ?? 1),
     inputDir: null,         // 0-3, wird vor jedem step vom Controller gesetzt
+    snap: false,            // true = Schnappen: Nachbarfeld freigraben/einsammeln, ohne sich zu bewegen
     events: [],             // Sound-/Steuer-Events dieser Runde
     handled: null,          // Delay-States: in dieser Runde bereits gehandelt
+    opened: null,           // vom Spieler in dieser Runde geräumte Zellen (für Gegner noch gesperrt)
     lastWarnSec: null,
   };
 }
@@ -98,10 +100,15 @@ export function createState(level, opts = {}) {
 export function step(state) {
   state.round++;
   state.handled = Array.from({ length: state.rows }, () => new Array(state.cols).fill(false));
+  state.opened = Array.from({ length: state.rows }, () => new Array(state.cols).fill(false));
   const g = state.grid;
   const at = (x, y) => (x < 0 || y < 0 || x >= state.cols || y >= state.rows)
     ? cell(T.STAHL)
     : g[y][x];
+
+  // 5.1: Kontakt Spieler/Gegner wird außerhalb des Scans geprüft, damit das Ergebnis
+  // nicht davon abhängt, ob der Spieler oberhalb/links oder unterhalb/rechts steht.
+  checkContacts(state, 0);
 
   for (let y = 0; y < state.rows; y++) {
     for (let x = 0; x < state.cols; x++) {
@@ -113,6 +120,8 @@ export function step(state) {
       else if (c.t === T.EXPLOSION) explosionStep(state, x, y, c);
     }
   }
+
+  checkContacts(state, 1); // am Rundenende haben alle Explosionszellen Stufe 1
 
   // Zeit läuft in Runden-Schritten herunter
   state.timeLeft -= ROUND_MS;
@@ -188,21 +197,30 @@ function playerStep(state, x, y, c, at) {
   const move = () => {
     g[ny][nx] = c;
     g[y][x] = cell(T.LEER);
+    state.opened[y][x] = true; // Gegner rücken erst nächste Runde in die verlassene Zelle
     state.px = nx; state.py = ny;
     state.handled[ny][nx] = true;
   };
 
+  // Schnappen (Aktion + Richtung): Erde graben / Diamant nehmen, Spieler bleibt stehen.
+  // So lassen sich eingeschlossene Gegner aus sicherem Abstand befreien.
+  if (state.snap) {
+    if (target.t === T.ERDE) {
+      state.events.push({ type: "dig" });
+      g[ny][nx] = cell(T.LEER);
+      state.opened[ny][nx] = true;
+    } else if (target.t === T.DIAMANT) {
+      collectGem(state);
+      g[ny][nx] = cell(T.LEER);
+      state.opened[ny][nx] = true;
+    }
+    return;
+  }
+
   if (target.t === T.LEER) { move(); return; }                                  // 4.2 LEER
   if (target.t === T.ERDE) { state.events.push({ type: "dig" }); move(); return; } // 4.2 ERDE graben
   if (target.t === T.DIAMANT) {                                                 // 4.2 Diamant (stehend ODER fallend, 3.6)
-    state.collected++;
-    state.score += state.collected <= state.benoetigt ? state.wert : state.bonuswert;
-    state.events.push({ type: "gem" });
-    if (!state.exitOpen && state.collected >= state.benoetigt) {                // 7.2 Ausgang öffnet sich
-      state.exitOpen = true;
-      state.flash = 8;
-      state.events.push({ type: "exitOpen" });
-    }
+    collectGem(state);
     move();
     return;
   }
@@ -229,16 +247,36 @@ function playerStep(state, x, y, c, at) {
   // Wände, Firefly, Butterfly, Explosion, fallender Felsen: keine Bewegung
 }
 
+function collectGem(state) {
+  state.collected++;
+  state.score += state.collected <= state.benoetigt ? state.wert : state.bonuswert;
+  state.events.push({ type: "gem" });
+  if (!state.exitOpen && state.collected >= state.benoetigt) {                  // 7.2 Ausgang öffnet sich
+    state.exitOpen = true;
+    state.flash = 8;
+    state.events.push({ type: "exitOpen" });
+  }
+}
+
 // ---------- Firefly & Butterfly (Teil 5) ----------
 
-function enemyStep(state, x, y, c, at) {
-  // 5.1: Spieler in einer Nachbarzelle -> an Ort und Stelle explodieren (noch in derselben Runde)
+// 5.1: Jeder Gegner, der orthogonal neben dem Spieler steht, explodiert an Ort und Stelle.
+function checkContacts(state, stage) {
+  if (state.phase !== "play" || state.px < 0) return;
   for (const d of DIRS) {
-    if (at(x + d.x, y + d.y).t === T.SPIELER) {
-      explode(state, x, y, c.t);
-      return;
+    const x = state.px + d.x, y = state.py + d.y;
+    if (x < 0 || y < 0 || x >= state.cols || y >= state.rows) continue;
+    const c = state.grid[y][x];
+    if (c.t === T.FIREFLY || c.t === T.BUTTERFLY) {
+      explode(state, x, y, c.t, stage);
+      if (state.px < 0) return;
     }
   }
+}
+
+function enemyStep(state, x, y, c, at) {
+  // Frei = LEER und nicht gerade erst vom Spieler geräumt
+  const free = (fx, fy) => at(fx, fy).t === T.LEER && !(state.opened[fy] && state.opened[fy][fx]);
   const isFly = c.t === T.FIREFLY;
   const sideDir = isFly ? (c.dir + 3) % 4 : (c.dir + 1) % 4; // Firefly: links, Butterfly: rechts
   const side = DIRS[sideDir];
@@ -249,14 +287,14 @@ function enemyStep(state, x, y, c, at) {
     g[y][x] = cell(T.LEER);
     state.handled[ny][nx] = true;
   };
-  if (at(x + side.x, y + side.y).t === T.LEER) { c.dir = sideDir; moveEnemy(x + side.x, y + side.y); } // 5.2/5.3: seitlich abbiegen
-  else if (at(x + ahead.x, y + ahead.y).t === T.LEER) { moveEnemy(x + ahead.x, y + ahead.y); }         // geradeaus
+  if (free(x + side.x, y + side.y)) { c.dir = sideDir; moveEnemy(x + side.x, y + side.y); } // 5.2/5.3: seitlich abbiegen
+  else if (free(x + ahead.x, y + ahead.y)) { moveEnemy(x + ahead.x, y + ahead.y); }         // geradeaus
   else { c.dir = isFly ? (c.dir + 1) % 4 : (c.dir + 3) % 4; }                                          // 90° drehen, 1 Runde Pause
 }
 
 // ---------- Explosionen (Teil 6) ----------
 
-function explode(state, cx, cy, victimType) {
+function explode(state, cx, cy, victimType, fixedStage) {
   // 5.4/6.2: Firefly (und Spieler) explodieren zu LEER, Butterfly zu DIAMANTEN
   const etype = victimType === T.BUTTERFLY ? "diamant" : "leer";
   state.events.push({ type: "explosion" });
@@ -270,7 +308,7 @@ function explode(state, cx, cy, victimType) {
       if (c.t === T.SPIELER) { playerDied = true; state.px = -1; state.py = -1; }
       // 6.6: Zellen oberhalb/links der Mitte bekommen direkt Stufe 1,
       // damit am Rundenende alle Stufe 1 haben (scanrichtungs-bedingt)
-      const stage = (dy < 0 || (dy === 0 && dx < 0)) ? 1 : 0;
+      const stage = fixedStage ?? ((dy < 0 || (dy === 0 && dx < 0)) ? 1 : 0);
       state.grid[ny][nx] = cell(T.EXPLOSION, { stage, etype });
     }
   }
