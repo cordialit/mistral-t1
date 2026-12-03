@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Retro Games – C64-Klassiker neu erlebt</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <h1 class="site-title">RETRO&nbsp;GAMES</h1>
+    <p class="site-subtitle">Drei C64-Klassiker – handgebaut, ohne Framework.</p>
+    <button id="mute-btn" class="btn btn-small" type="button" aria-label="Sound an/aus">🔊 Sound</button>
+  </header>
+
+  <main>
+    <!-- Hauptmenü: Kartenansicht -->
+    <section id="menu-view" class="menu-view">
+      <div id="game-cards" class="game-cards"><!-- Karten werden per JS erzeugt --></div>
+    </section>
+
+    <!-- Spielansicht -->
+    <section id="game-view" class="game-view hidden">
+      <div class="game-topbar">
+        <button id="back-btn" class="btn btn-small" type="button">← Menü</button>
+        <h2 id="game-title" class="game-title"></h2>
+        <button id="pause-btn" class="btn btn-small" type="button">⏸ Pause</button>
+      </div>
+      <div id="hud" class="hud">
+        <span class="hud-item">Punkte: <strong id="hud-score">0</strong></span>
+        <span class="hud-item">Level: <strong id="hud-level">1</strong></span>
+        <span class="hud-item">Leben: <strong id="hud-lives">3</strong></span>
+        <span class="hud-item" id="hud-extra-wrap">Zeit: <strong id="hud-extra">–</strong></span>
+      </div>
+      <div class="canvas-frame">
+        <canvas id="game-canvas" width="960" height="540"></canvas>
+        <div id="touch-controls" class="touch-controls hidden">
+          <div class="touch-cluster touch-dpad">
+            <button class="tbtn" data-key="ArrowUp" aria-label="Hoch">▲</button>
+            <div class="touch-row">
+              <button class="tbtn" data-key="ArrowLeft" aria-label="Links">◀</button>
+              <button class="tbtn" data-key="ArrowDown" aria-label="Runter">▼</button>
+              <button class="tbtn" data-key="ArrowRight" aria-label="Rechts">▶</button>
+            </div>
+          </div>
+          <div class="touch-cluster touch-actions">
+            <button class="tbtn tbtn-a" data-key=" " aria-label="Aktion">A</button>
+            <button class="tbtn" data-key="p" aria-label="Pause">⏸</button>
+          </div>
+        </div>
+      </div>
+      <p id="game-hint" class="game-hint"></p>
+    </section>
+  </main>
+
+  <!-- Overlay: Spielanleitung vor dem Start -->
+  <div id="overlay-instructions" class="overlay hidden">
+    <div class="overlay-box">
+      <h2 id="instructions-title"></h2>
+      <div id="instructions-body"></div>
+      <div class="overlay-actions">
+        <button id="instructions-start" class="btn btn-primary" type="button">▶ Starten</button>
+        <button id="instructions-cancel" class="btn" type="button">Abbrechen</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Overlay: Game Over / Sieg -->
+  <div id="overlay-end" class="overlay hidden">
+    <div class="overlay-box">
+      <h2 id="end-title"></h2>
+      <p id="end-detail"></p>
+      <div id="highscore-entry" class="highscore-entry hidden">
+        <p>🏆 Neuer Highscore! Trag deinen Namen ein:</p>
+        <input id="highscore-name" type="text" maxlength="12" placeholder="NAME" autocomplete="off">
+        <button id="highscore-save" class="btn btn-primary" type="button">Speichern</button>
+      </div>
+      <div class="overlay-actions">
+        <button id="end-retry" class="btn btn-primary" type="button">↻ Nochmal</button>
+        <button id="end-menu" class="btn" type="button">Zum Menü</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Overlay: Pause -->
+  <div id="overlay-pause" class="overlay hidden">
+    <div class="overlay-box">
+      <h2>⏸ Pause</h2>
+      <p>Drücke <kbd>Esc</kbd> oder <kbd>P</kbd> zum Weiterspielen.</p>
+      <div class="overlay-actions">
+        <button id="pause-resume" class="btn btn-primary" type="button">Weiter</button>
+        <button id="pause-quit" class="btn" type="button">Zum Menü</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <p>Statische Seite – 100 % HTML5, CSS3 &amp; Vanilla JS. Ausgeliefert über GitHub Pages.</p>
+  </footer>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
