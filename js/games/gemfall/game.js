@@ -3,7 +3,7 @@
 
 import { createState, step, ROUND_MS } from "./engine.js";
 import { LEVELS } from "./levels.js";
-import { drawState, drawPreview, CELL, SCALE } from "./renderer.js";
+import { drawState, drawPreview, CELL, SCALE, VIEW_W, VIEW_H } from "./renderer.js";
 
 export const GEMFALL_INFO = {
   title: "Gemfall",
@@ -24,8 +24,8 @@ export const GEMFALL_INFO = {
       <li>Unter 10 s Restzeit: Warnton pro Sekunde</li>
     </ul>
     <p>3 Leben. Zeit abgelaufen oder Explosion = Leben verloren.</p>`,
-  canvasWidth: 40 * CELL * SCALE,
-  canvasHeight: 22 * CELL * SCALE,
+  canvasWidth: VIEW_W * CELL * SCALE,
+  canvasHeight: VIEW_H * CELL * SCALE,
   hudExtraLabel: "Status",
   drawPreview,
 };
@@ -58,6 +58,8 @@ class GemfallGame {
     this.lives = 3;
     this.running = false;
     this._acc = 0;
+    this.cam = { x: 0, y: 0 };
+    this._lastRender = 0;
     this._loadLevel(0);
   }
 
@@ -68,6 +70,15 @@ class GemfallGame {
       score: this.score,
       levelIndex: index,
     });
+    this._snapCam();
+  }
+
+  // Kamera hart auf den Spieler zentrieren (z. B. nach Levelwechsel)
+  _snapCam() {
+    const s = this.state;
+    if (s.px < 0) return;
+    this.cam.x = Math.max(0, Math.min(s.px - VIEW_W / 2 + 0.5, s.cols - VIEW_W));
+    this.cam.y = Math.max(0, Math.min(s.py - VIEW_H / 2 + 0.5, s.rows - VIEW_H));
   }
 
   start() { this.running = true; this._pushHud(); }
@@ -89,9 +100,14 @@ class GemfallGame {
     this._acc += dt * 1000;
     while (this._acc >= ROUND_MS) {
       this._acc -= ROUND_MS;
+      const beforeX = this.state.px, beforeY = this.state.py;
       this.state.inputDir = this._readDir();
       this.state.snap = this.services.input.isDown("action"); // Leertaste + Richtung = Schnappen
       step(this.state);
+      if (this.state.px !== beforeX || this.state.py !== beforeY) {
+        this.state.lastMoveRound = this.state.round; // für die Laufanimation
+        this.state.animDir = this.state.inputDir;
+      }
       this._drainEvents();
       if (this.state.phase !== "play") { this._handlePhase(); break; }
     }
@@ -142,6 +158,18 @@ class GemfallGame {
 
   render() {
     this.ctx.imageSmoothingEnabled = false;
-    drawState(this.ctx, this.state, this.canvas);
+    // Weiches Kamera-Following (render-frame-basiert, unabhängig vom 150-ms-Takt)
+    const now = performance.now();
+    const dt = this._lastRender ? Math.min(0.05, (now - this._lastRender) / 1000) : 0;
+    this._lastRender = now;
+    const s = this.state;
+    if (s.px >= 0) {
+      const tx = Math.max(0, Math.min(s.px + 0.5 - VIEW_W / 2, s.cols - VIEW_W));
+      const ty = Math.max(0, Math.min(s.py + 0.5 - VIEW_H / 2, s.rows - VIEW_H));
+      const k = 1 - Math.pow(0.001, dt); // weiches Nachziehen
+      this.cam.x += (tx - this.cam.x) * k;
+      this.cam.y += (ty - this.cam.y) * k;
+    }
+    drawState(this.ctx, s, this.cam, now);
   }
 }
