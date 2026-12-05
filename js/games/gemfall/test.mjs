@@ -152,32 +152,45 @@ function run(state, rounds) { for (let i = 0; i < rounds; i++) step(state); }
   check("T6 Firefly nach 8 Runden wieder auf Startzelle", end.x === start.x && end.y === start.y);
 }
 
-// T7: Firefly mit Spieler in Nachbarzelle explodiert in derselben Runde, ohne sich zu bewegen
+// T7: Bloße Nachbarschaft tötet NICHT; erst das Einrücken des Firefly ins Spieler-Feld explodiert
 {
-  const s = mini([
-    "SSSSSS",
-    "S F  S",
-    "S P  S",
-    "S    S",
-    "SSSSSS",
+  // Spieler rechts neben Firefly, Firefly biegt nach unten ab -> überlebt
+  const adjacent = mini([
+    "SSSSSSS",
+    "S F P S",
+    "S     S",
+    "SSSSSSS",
   ]);
-  step(s);
-  check("T7 Firefly explodiert sofort bei Spieler-Nachbar", s.phase === "dead" && s.events.some(e => e.type === "playerDied"));
-  check("T7 Firefly hat sich nicht bewegt (alte Zelle = Explosion)", s.grid[1][2].t === T.EXPLOSION);
+  adjacent.grid[1][2].dir = 3; // Firefly blickt nach links, Seite = unten (frei) -> weicht aus
+  adjacent.inputDir = null;
+  run(adjacent, 5);
+  check("T7 Nachbarschaft zum Firefly ist nicht tödlich", adjacent.phase === "play" && find(adjacent, T.SPIELER) !== null);
+
+  // enge Gasse: Firefly kann nur vorwärts = auf den Spieler
+  const corridor = mini([
+    "SSSSSSS",
+    "SSSSSSS",
+    "S FP  S",
+    "SSSSSSS",
+    "SSSSSSS",
+  ]);
+  corridor.grid[2][2].dir = 1; // Firefly blickt nach rechts auf den Spieler
+  step(corridor);
+  check("T7 Firefly rückt ins Spieler-Feld ein -> explodiert, Spieler stirbt", corridor.phase === "dead" && corridor.events.some(e => e.type === "playerDied"));
 }
 
-// T8: Butterfly mit Spieler in Nachbarzelle explodiert sofort -> Diamanten, Spieler vernichtet
+// T8: Butterfly rückt ins Spieler-Feld ein -> explodiert zu Diamanten, Spieler vernichtet
 {
   const s = mini([
     "SSSSSSS",
     "S     S",
-    "S B   S",
-    "S P   S",
+    "S BP  S",
     "S     S",
     "SSSSSSS",
   ]);
+  s.grid[2][2].dir = 0; // Butterfly blickt nach oben, rechte Seite = Spieler -> rückt ein
   step(s);
-  check("T8 Butterfly explodiert sofort, Spieler stirbt", s.phase === "dead" && find(s, T.SPIELER) === null);
+  check("T8 Butterfly rückt ein, Spieler stirbt", s.phase === "dead" && find(s, T.SPIELER) === null);
   run(s, 6);
   check("T8 Explosion endet als 9 Diamanten", count(s, T.DIAMANT) === 9);
 }
@@ -233,21 +246,25 @@ function run(state, rounds) { for (let i = 0; i < rounds; i++) step(state); }
   check("T11 Schnappen: Diamant rechts eingesammelt, Spieler bleibt", s.collected === 1 && s.grid[1][3].t === T.LEER && s.px === 2);
 }
 
-// T12: Neben einen Gegner treten ist tödlich – egal aus welcher Richtung (keine Scan-Reihenfolge-Effekte)
+// T12: Neben einen Gegner treten ist NICHT tödlich, solange der Gegner nicht ins Spieler-Feld einrückt
 {
+  // [Map, Spieler-Richtung, Firefly-Startblick] – Gegner weicht jeweils seitlich aus
+  const cases = [
+    [["SSSSSSS", "S  P  S", "S     S", "S  F  S", "S     S", "SSSSSSS"], 2, 3], // von oben, F blickt links -> Seite unten frei
+    [["SSSSSSS", "S     S", "S  F  S", "S     S", "S  P  S", "SSSSSSS"], 0, 1], // von unten, F blickt rechts -> Seite oben frei
+    [["SSSSSSS", "S     S", "S P F S", "S     S", "SSSSSSS"], 1, 2],            // von links, F blickt runter -> Seite rechts frei
+    [["SSSSSSS", "S     S", "S F P S", "S     S", "SSSSSSS"], 3, 3],            // von rechts, F blickt links -> Seite unten frei
+  ];
   const results = [];
-  for (const [map, dir] of [
-    [["SSSSSSS", "S..P..S", "S.....S", "S..F..S", "S.....S", "SSSSSSS"], 2],  // von oben
-    [["SSSSSSS", "S.....S", "S..F..S", "S.....S", "S..P..S", "SSSSSSS"], 0],  // von unten
-    [["SSSSSSS", "S.....S", "SP.F..S", "S.....S", "SSSSSSS"], 1],            // von links
-    [["SSSSSSS", "S.....S", "S.F.P.S", "S.....S", "SSSSSSS"], 3],            // von rechts
-  ]) {
+  for (const [map, dir, fdir] of cases) {
     const s = mini(map);
+    const f = find(s, T.FIREFLY);
+    s.grid[f.y][f.x].dir = fdir;
     s.inputDir = dir;
     step(s);
-    results.push(s.phase === "dead");
+    results.push(s.phase === "play");
   }
-  check("T12 Kontakt tötet aus allen vier Richtungen gleich", results.every(Boolean));
+  check("T12 Nachbarschaft zum Gegner aus allen vier Richtungen überlebbar", results.every(Boolean));
 }
 
 // T13: Befreien per Schnappen aus Abstand 2, dann weglaufen – überlebt aus allen vier Richtungen;
