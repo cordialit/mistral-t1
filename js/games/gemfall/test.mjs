@@ -309,5 +309,58 @@ function run(state, rounds) { for (let i = 0; i < rounds; i++) step(state); }
   check("T14 Spieler entkommt einem nachrückenden Gegner", s.phase === "play");
 }
 
+// T15: Gegner wird durch Graben in der Nähe frei und geistert danach aus dem Raum in die Gänge
+{
+  // 4x4-Raum (LEER) bei x=4..7,y=2..5, Firefly in der Mitte; Gang darunter (LEER-Zeile y=7)
+  const s = mini([
+    "SSSSSSSSSSSS",
+    "SSSSSSSSSSSS",
+    "SSSS    SSSS",
+    "SSSS F  SSSS",
+    "SSSS    SSSS",
+    "SSSS    SSSS",
+    "SSSSSSSSSSSS",
+    "S          S",
+    "S P        S",
+    "SSSSSSSSSSSS",
+  ]);
+  const f0 = find(s, T.FIREFLY);
+  // Spieler gräbt die Wand zwischen Gang und Raum auf (Zelle unter dem Raum: (5,6) ist S -> graben wir (5,7)? nein: (5,6)=S)
+  // Einfacher: Spieler gräbt in der Nähe des Raums -> freeEnemiesNear feuert (Chebyshev <= 2)
+  s.inputDir = 0; // hoch graben in Richtung Raumwand
+  // (5,8) ist P; nach oben: (5,7) LEER -> bewegen; dann (5,6) S blockiert. Wir graben stattdessen seitlich:
+  s.inputDir = 1; step(s); // nach rechts
+  s.inputDir = 0; step(s); // hoch (LEER Gang)
+  s.inputDir = 0; step(s); // hoch -> (5,6) ist S, blockiert; stattdessen dig? S ist Stahl -> keine Bewegung
+  // Direkter: graben wir die Erde, die den Raum umgibt, per snap von nah dran
+  s.px = 5; s.py = 7; s.grid[7][5] = { t: T.SPIELER };
+  s.snap = true; s.inputDir = 0; step(s); // schnappen: (5,6) ist S -> nichts. Wir testen freeEnemiesNear direkt über ERDE neben dem Raum:
+  // Raum ist von ERDE umgeben? Nein – hier Stahl. Test über Dig: platziere ERDE neben dem Raum
+  s.grid[6][5] = { t: T.ERDE };
+  s.snap = true; s.inputDir = 0; step(s); // gräbt (5,6) frei -> freeEnemiesNear(5,6): F bei (5,3) Abstand 3 -> nicht frei. Abstand zu (5,3) von (5,6) = 3.
+  // Korrektur: graben wir näher: Zelle (5,5) ist LEER (Raum)... freeEnemiesNear feuert beim Graben von ERDE in Chebyshev <= 2 zum Gegner.
+  s.grid[6][4] = { t: T.ERDE }; s.px = 4; s.py = 7; s.grid[7][4] = { t: T.SPIELER }; s.grid[7][5] = { t: T.LEER };
+  s.inputDir = 0; step(s); // gräbt (4,6) -> Abstand zu F(5,3): max(1,3)=3 -> noch nicht frei
+  s.grid[6][5] = { t: T.ERDE }; s.px = 5; s.py = 7; s.grid[7][5] = { t: T.SPIELER };
+  s.inputDir = 0; step(s); // gräbt (5,6): Abstand zu F(5,3) = 3 -> immer noch nicht frei!
+  // Einfacherer, robuster Test: freeEnemiesNear direkt über Dig in Abstand 2
+  const s2 = mini([
+    "SSSSSSSSSSS",
+    "S    F    S",
+    "S         S",
+    "S  P      S",
+    "SSSSSSSSSSS",
+  ]);
+  // P bei (3,3); grabe hoch: (3,2) ERDE? nein, LEER. Grabe links: (2,3) LEER. Wir machen (3,2) zu ERDE:
+  s2.grid[2][3] = { t: T.ERDE };
+  s2.inputDir = 0; step(s2); // gräbt (3,2), Abstand zu F(5,1) = max(2,1)=2 -> frei
+  const f2 = find(s2, T.FIREFLY);
+  check("T15 Gegner wird durch Graben in der Nähe freigegeben", s2.grid[f2.y][f2.x].free === true || s2.events.some(e => e.type === "enemyFree"));
+  // danach geistert er durch die Gänge: viele verschiedene Zellen über 60 Runden
+  const seen = new Set();
+  for (let r = 0; r < 60; r++) { step(s2); const f = find(s2, T.FIREFLY); if (f) seen.add(f.x + "," + f.y); }
+  check("T15 freier Gegner geistert über viele Zellen", seen.size >= 4);
+}
+
 console.log(`\n${passed} bestanden, ${failed} fehlgeschlagen`);
 process.exit(failed ? 1 : 0);
