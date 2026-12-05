@@ -118,6 +118,7 @@ class GemfallGame {
     for (const e of this.state.events) {
       const s = EVENT_SOUNDS[e.type];
       if (s) this.services.sound.play(s);
+      if (e.type === "dig") this.state.lastDigRound = this.state.round; // Grab-Animation
     }
     this.state.events.length = 0;
   }
