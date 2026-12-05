@@ -262,6 +262,8 @@ function collectGem(state) {
 // ---------- Firefly & Butterfly (Teil 5) ----------
 
 function enemyStep(state, x, y, c, at) {
+  // Gegner patrouillieren nur jede 2. Runde (300 ms) – langsamer, nicht hinterherrennen
+  if (state.round % 2 === 0) return;
   // Begehbar = LEER (nicht gerade erst vom Spieler geräumt) oder SPIELER (Einrücken = Explosion)
   const free = (fx, fy) => {
     const t = at(fx, fy).t;
