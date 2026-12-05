@@ -10,11 +10,14 @@ import { createGemfall, GEMFALL_INFO } from "./games/gemfall/game.js";
 import { createSidebreak, SIDEBREAK_INFO } from "./games/sidebreak/engine.js";
 import { createPixelRunner, PIXELRUNNER_INFO } from "./games/pixelrunner/engine.js";
 
+// Nur Gemfall ist derzeit aktiv – die anderen Spiele bleiben vorerst offline.
+const ACTIVE_GAME_IDS = ["gemfall"];
+
 const GAMES = [
   { id: "gemfall", info: GEMFALL_INFO, create: createGemfall },
   { id: "sidebreak", info: SIDEBREAK_INFO, create: createSidebreak },
   { id: "pixelrunner", info: PIXELRUNNER_INFO, create: createPixelRunner },
-];
+].filter((g) => ACTIVE_GAME_IDS.includes(g.id));
 
 const input = new Input();
 
