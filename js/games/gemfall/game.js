@@ -19,7 +19,7 @@ export const GEMFALL_INFO = {
       <li>Felsen (<strong>O</strong>) und Diamanten fallen und rollen von runden Objekten (Ziegel, stehende Felsen/Diamanten) ab</li>
       <li>Von unten an einen Felsen stoßen: <strong>nichts passiert</strong> – erst der Aufprall eines fallenden Objekts ist tödlich</li>
       <li>Stehenden Felsen horizontal <strong>schieben</strong> (Zufallschance pro Runde)</li>
-      <li>Gegner neben dir explodieren sofort. Befreie sie per Schnappen aus sicherem Abstand – dann geistern sie durch deine Gänge</li>
+      <li>Gegner explodieren erst, wenn sie <strong>ins deine Feld einrücken</strong> (oder du in ihres) – bloße Nachbarschaft ist sicher: Timing ist alles! Diamanten neben Gegnern holst du im richtigen Moment</li>
       <li><strong>F</strong> = Firefly (explodiert zu LEER), <strong>B</strong> = Butterfly (explodiert zu 9 Diamanten – Butterfly-Fabrik!)</li>
       <li>Unter 10 s Restzeit: Warnton pro Sekunde</li>
     </ul>

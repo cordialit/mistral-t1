@@ -106,10 +106,9 @@ export function step(state) {
     ? cell(T.STAHL)
     : g[y][x];
 
-  // 5.1: Kontakt Spieler/Gegner wird außerhalb des Scans geprüft, damit das Ergebnis
-  // nicht davon abhängt, ob der Spieler oberhalb/links oder unterhalb/rechts steht.
-  checkContacts(state, 0);
-
+  // 5.1 (geändert): Bloße Nachbarschaft tötet NICHT – Gegner explodieren erst, wenn sie
+  // tatsächlich in das Spieler-Feld einrücken (oder der Spieler in das Gegner-Feld läuft).
+  // Dadurch sind Diamanten neben Gegnern per Timing holbar.
   for (let y = 0; y < state.rows; y++) {
     for (let x = 0; x < state.cols; x++) {
       if (state.handled[y][x]) continue;
@@ -120,8 +119,6 @@ export function step(state) {
       else if (c.t === T.EXPLOSION) explosionStep(state, x, y, c);
     }
   }
-
-  checkContacts(state, 1); // am Rundenende haben alle Explosionszellen Stufe 1
 
   // Zeit läuft in Runden-Schritten herunter
   state.timeLeft -= ROUND_MS;
@@ -244,7 +241,11 @@ function playerStep(state, x, y, c, at) {
     }
     return;
   }
-  // Wände, Firefly, Butterfly, Explosion, fallender Felsen: keine Bewegung
+  if (target.t === T.FIREFLY || target.t === T.BUTTERFLY) {                    // 4.3b: Spieler läuft in Gegner -> Explosion
+    explode(state, nx, ny, target.t);
+    return;
+  }
+  // Wände, Explosion, fallender Felsen: keine Bewegung
 }
 
 function collectGem(state) {
@@ -260,29 +261,22 @@ function collectGem(state) {
 
 // ---------- Firefly & Butterfly (Teil 5) ----------
 
-// 5.1: Jeder Gegner, der orthogonal neben dem Spieler steht, explodiert an Ort und Stelle.
-function checkContacts(state, stage) {
-  if (state.phase !== "play" || state.px < 0) return;
-  for (const d of DIRS) {
-    const x = state.px + d.x, y = state.py + d.y;
-    if (x < 0 || y < 0 || x >= state.cols || y >= state.rows) continue;
-    const c = state.grid[y][x];
-    if (c.t === T.FIREFLY || c.t === T.BUTTERFLY) {
-      explode(state, x, y, c.t, stage);
-      if (state.px < 0) return;
-    }
-  }
-}
-
 function enemyStep(state, x, y, c, at) {
-  // Frei = LEER und nicht gerade erst vom Spieler geräumt
-  const free = (fx, fy) => at(fx, fy).t === T.LEER && !(state.opened[fy] && state.opened[fy][fx]);
+  // Begehbar = LEER (nicht gerade erst vom Spieler geräumt) oder SPIELER (Einrücken = Explosion)
+  const free = (fx, fy) => {
+    const t = at(fx, fy).t;
+    return t === T.SPIELER || (t === T.LEER && !(state.opened[fy] && state.opened[fy][fx]));
+  };
   const isFly = c.t === T.FIREFLY;
   const sideDir = isFly ? (c.dir + 3) % 4 : (c.dir + 1) % 4; // Firefly: links, Butterfly: rechts
   const side = DIRS[sideDir];
   const ahead = DIRS[c.dir];
   const g = state.grid;
   const moveEnemy = (nx, ny) => {
+    if (g[ny][nx].t === T.SPIELER) {           // 5.1 (geändert): Einrücken ins Spieler-Feld = Explosion
+      explode(state, nx, ny, c.t);
+      return;
+    }
     g[ny][nx] = c;
     g[y][x] = cell(T.LEER);
     state.handled[ny][nx] = true;
