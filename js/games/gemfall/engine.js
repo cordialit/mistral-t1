@@ -206,6 +206,7 @@ function playerStep(state, x, y, c, at) {
       state.events.push({ type: "dig" });
       g[ny][nx] = cell(T.LEER);
       state.opened[ny][nx] = true;
+      freeEnemiesNear(state, nx, ny);
     } else if (target.t === T.DIAMANT) {
       collectGem(state);
       g[ny][nx] = cell(T.LEER);
@@ -215,7 +216,7 @@ function playerStep(state, x, y, c, at) {
   }
 
   if (target.t === T.LEER) { move(); return; }                                  // 4.2 LEER
-  if (target.t === T.ERDE) { state.events.push({ type: "dig" }); move(); return; } // 4.2 ERDE graben
+  if (target.t === T.ERDE) { state.events.push({ type: "dig" }); freeEnemiesNear(state, nx, ny); move(); return; } // 4.2 ERDE graben
   if (target.t === T.DIAMANT) {                                                 // 4.2 Diamant (stehend ODER fallend, 3.6)
     collectGem(state);
     move();
@@ -261,9 +262,38 @@ function collectGem(state) {
 
 // ---------- Firefly & Butterfly (Teil 5) ----------
 
+// Gegner in der Nähe einer frisch gegrabenen Zelle werden frei: sie geistern danach
+// durch die Gänge (Zufalls-Schritt statt reiner Hand-Regel, auch in frisch gegrabene Zellen)
+function freeEnemiesNear(state, x, y) {
+  for (let yy = 0; yy < state.rows; yy++) {
+    for (let xx = 0; xx < state.cols; xx++) {
+      const c = state.grid[yy][xx];
+      if ((c.t === T.FIREFLY || c.t === T.BUTTERFLY) && !c.free &&
+          Math.max(Math.abs(xx - x), Math.abs(yy - y)) <= 2) {
+        c.free = true;
+        state.events.push({ type: "enemyFree" });
+      }
+    }
+  }
+}
+
 function enemyStep(state, x, y, c, at) {
   // Gegner patrouillieren nur jede 2. Runde (300 ms) – langsamer, nicht hinterherrennen
   if (state.round % 2 === 0) return;
+  // Freie Gegner geistern: mit 35% Zufalls-Schritt durch alle LEER-Zellen (inkl. frisch gegraben)
+  if (c.free && state.rng() < 0.35) {
+    const opts = [];
+    for (let i = 0; i < 4; i++) {
+      const t = at(x + DIRS[i].x, y + DIRS[i].y).t;
+      if (t === T.LEER || t === T.SPIELER) opts.push(i);
+    }
+    if (opts.length) {
+      const i = opts[Math.floor(state.rng() * opts.length)];
+      c.dir = i;
+      moveEnemyLocal(state, x, y, c, x + DIRS[i].x, y + DIRS[i].y);
+      return;
+    }
+  }
   // Begehbar = LEER (nicht gerade erst vom Spieler geräumt) oder SPIELER (Einrücken = Explosion)
   const free = (fx, fy) => {
     const t = at(fx, fy).t;
@@ -273,19 +303,21 @@ function enemyStep(state, x, y, c, at) {
   const sideDir = isFly ? (c.dir + 3) % 4 : (c.dir + 1) % 4; // Firefly: links, Butterfly: rechts
   const side = DIRS[sideDir];
   const ahead = DIRS[c.dir];
-  const g = state.grid;
-  const moveEnemy = (nx, ny) => {
-    if (g[ny][nx].t === T.SPIELER) {           // 5.1 (geändert): Einrücken ins Spieler-Feld = Explosion
-      explode(state, nx, ny, c.t);
-      return;
-    }
-    g[ny][nx] = c;
-    g[y][x] = cell(T.LEER);
-    state.handled[ny][nx] = true;
-  };
+  const moveEnemy = (nx, ny) => moveEnemyLocal(state, x, y, c, nx, ny);
   if (free(x + side.x, y + side.y)) { c.dir = sideDir; moveEnemy(x + side.x, y + side.y); } // 5.2/5.3: seitlich abbiegen
   else if (free(x + ahead.x, y + ahead.y)) { moveEnemy(x + ahead.x, y + ahead.y); }         // geradeaus
   else { c.dir = isFly ? (c.dir + 1) % 4 : (c.dir + 3) % 4; }                                          // 90° drehen, 1 Runde Pause
+}
+
+function moveEnemyLocal(state, x, y, c, nx, ny) {
+  const g = state.grid;
+  if (g[ny][nx].t === T.SPIELER) {             // 5.1 (geändert): Einrücken ins Spieler-Feld = Explosion
+    explode(state, nx, ny, c.t);
+    return;
+  }
+  g[ny][nx] = c;
+  g[y][x] = cell(T.LEER);
+  state.handled[ny][nx] = true;
 }
 
 // ---------- Explosionen (Teil 6) ----------
